@@ -1,0 +1,242 @@
+# ============================================================================
+# config.yaml — single source of truth for the CMR-MULTI pipeline.
+#
+# No path or dataset ID is hard-coded anywhere in the Python code; everything
+# is read from here via `common.config.load_config()`. Paths may be absolute
+# or relative to the repository root (the directory containing this file).
+#
+# Sections:
+#   paths        — data root + nnU-Net working dirs (kept OUTSIDE the repo).
+#   compute      — which local GPU to train on.
+#   sequences    — on-disk folder layout per sequence/view (verified on disk).
+#   datasets     — nnU-Net dataset IDs, dims, and label tables (see §5 of spec).
+#   planner      — ResEnc preset selection.
+#   augmentation — GIN + histogram-matching params.
+#   evaluation   — penalty values, density constants, etc.
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# Local hardware. gpu_id is a CUDA device index (`nvidia-smi`/torch ordering),
+# applied via CUDA_VISIBLE_DEVICES before any nnU-Net subprocess is launched.
+# Override per machine as needed; --gpu on train.py overrides this per-run.
+# ----------------------------------------------------------------------------
+compute:
+  # This machine: device 0 = RTX 4090 24GB, device 1 = RTX 3060 12GB.
+  # nnUNetPlannerResEncL (see `planner` below) is sized for ~24GB, so default
+  # training to the 4090.
+  gpu_id: 0
+
+paths:
+  # Root of the challenge data on disk. The data lives in the sibling
+  # `cmr-multi` datalad clone (../cmr-multi/data/train), not a copy in this
+  # repo. Relative to repo root unless an absolute path is given.
+  data_root: "../cmr-multi/data/train"
+
+  # nnU-Net standard working directories. Kept OUTSIDE the repo so large
+  # generated artifacts are never committed. Override per machine as needed.
+  nnUNet_raw: "../nnunet/nnUNet_raw"
+  nnUNet_preprocessed: "../nnunet/nnUNet_preprocessed"
+  nnUNet_results: "../nnunet/nnUNet_results"
+
+# ----------------------------------------------------------------------------
+# On-disk sequence/view layout. Each view has image/ + anno/ subfolders of
+# matching .nii.gz filenames. xlsx maps image_path -> anno_path + clinical cols.
+# ----------------------------------------------------------------------------
+sequences:
+  CINE:
+    folder: "CINE_MULTI"
+    xlsx: "dataset_train.xlsx"
+    views: ["SAX_TR", "2CH_TR", "4CH_TR"]
+  LGE:
+    folder: "LGE_MULTI"
+    xlsx: "dataset_lge.xlsx"
+    views: ["SAX_TR", "2CH_TR", "4CH_TR", "RAS_TR"]
+
+  # Subfolder names inside each view directory.
+  image_subdir: "image"
+  anno_subdir: "anno"
+
+# ----------------------------------------------------------------------------
+# Canonical structure names (global, used by metrics + cross-view logic).
+# ----------------------------------------------------------------------------
+canonical_structures: [LV, MYO, RV, LA, RA, SCAR]
+# Note: RA is retained for the 4CH view (which contains a true right atrium). The RAS
+# dataset is LEFT atrium (source: LASC2018), mapped to LA — see Dataset024 below.
+
+# ----------------------------------------------------------------------------
+# nnU-Net datasets. `raw_to_canonical` maps the raw annotation integer to a
+# canonical name; `network_labels` is the consecutive 0..N-1 scheme nnU-Net
+# trains on. These are the §5 HYPOTHESIS — confirmed/updated by milestone 1.
+# ----------------------------------------------------------------------------
+datasets:
+  Dataset011_CINE_SAX:
+    sequence: CINE
+    view: SAX_TR
+    dim: "3d"
+    raw_to_canonical: {1: MYO, 2: LV, 3: RV}      # NOTE: SAX swap (verify!)
+    network_labels: {0: background, 1: LV, 2: MYO, 3: RV}
+  Dataset012_CINE_2CH:
+    sequence: CINE
+    view: 2CH_TR
+    dim: "2d"
+    raw_to_canonical: {1: LV, 2: MYO}
+    network_labels: {0: background, 1: LV, 2: MYO}
+  Dataset013_CINE_4CH:
+    sequence: CINE
+    view: 4CH_TR
+    dim: "2d"
+    raw_to_canonical: {1: LV, 2: MYO, 3: RV, 4: RA, 5: LA}
+    network_labels: {0: background, 1: LV, 2: MYO, 3: RV, 4: LA, 5: RA}
+  Dataset021_LGE_SAX:
+    sequence: LGE
+    view: SAX_TR
+    dim: "3d"
+    raw_to_canonical: {1: LV, 2: MYO, 3: SCAR, 4: RV}
+    network_labels: {0: background, 1: LV, 2: MYO, 3: SCAR, 4: RV}
+  Dataset022_LGE_2CH:
+    sequence: LGE
+    view: 2CH_TR
+    dim: "2d"
+    raw_to_canonical: {1: LV, 2: MYO, 3: SCAR}
+    network_labels: {0: background, 1: LV, 2: MYO, 3: SCAR}
+  Dataset023_LGE_4CH:
+    sequence: LGE
+    view: 4CH_TR
+    dim: "2d"
+    raw_to_canonical: {1: LV, 2: MYO, 3: SCAR, 4: RV}
+    network_labels: {0: background, 1: LV, 2: MYO, 3: SCAR, 4: RV}
+  Dataset024_LGE_RAS:
+    sequence: LGE
+    view: RAS_TR
+    dim: "3d"
+    # CONFIRMED D1: source is LASC2018 (Left Atrium Seg. Challenge) -> structure is LA, not RA.
+    # The "RAS" folder name is misleading; keeps atrium labels consistent with 4CH (LA==LA).
+    raw_to_canonical: {1: LA}
+    network_labels: {0: background, 1: LA}
+  # Stage-2 scar cascade dataset (cropped MYO ROIs from LGE SAX; binary scar).
+  # role=cascade so it is not selected by dataset_for(view) view routing.
+  Dataset025_LGE_SCAR_ROI:
+    sequence: LGE
+    view: SAX_TR
+    dim: "3d"
+    role: cascade
+    raw_to_canonical: {3: SCAR}      # source LGE-SAX raw label 3 -> binary scar
+    network_labels: {0: background, 1: SCAR}
+
+# ----------------------------------------------------------------------------
+# ResEnc planner preset. Exposed M/L/XL; default L per spec.
+# ----------------------------------------------------------------------------
+# ----------------------------------------------------------------------------
+# Training schedule. num_epochs rescales nnU-Net's PolyLR decay, so any value
+# trains a complete (if shorter) schedule. 1000 = nnU-Net default / best Dice
+# (use for a final submission); ~250 reaches most of the achievable Dice ~4x
+# faster (good for iteration). Read by nnUNetTrainerCMRBase; null = nnU-Net's
+# own default (1000). The smoke trainers ignore this (hard-capped at 1 epoch).
+# ----------------------------------------------------------------------------
+training:
+  num_epochs: 250
+
+planner:
+  # nnU-Net 2.8 ResEnc planner class names: nnUNetPlannerResEnc{M,L,XL}
+  # (plans ids: nnUNetResEncUNet{M,L,XL}Plans). Default L per spec.
+  preset: "nnUNetPlannerResEncL"
+
+  # Custom GPU memory budget (GB) used during planning. The ResEncL preset
+  # assumes a full 24GB GPU and packs very large batches (our small per-image
+  # data -> batch ~31 for 3D, ~360 for 2D). This machine's 4090 is SHARED
+  # (another process holds ~6GB), so those batches OOM. Capping the planner
+  # budget shrinks patch/batch to fit the free memory. null = preset default.
+  #   Budget math: 24GB total - ~6GB squatter - fragmentation slack ≈ 14GB.
+  # Changing this only rewrites the lightweight plans JSON (patch/batch); the
+  # preprocessed data is unchanged, so re-plan with --no-pp to reuse it.
+  gpu_memory_target_gb: 14
+
+# ----------------------------------------------------------------------------
+# CINE temporal handling (verified milestone 1): CINE files pack slice x phase
+# into array axis 2, slice-major (frame = slice*T + phase). T (#phases) is auto
+# detected per case from consecutive-frame image autocorrelation.
+#   NOTE: the LVEF auto-decoder did NOT validate vs xlsx (Pearson 0.14) -> the EF
+#   clinical metric is DEFERRED (see reports/01_findings.md). Segmentation only.
+# ----------------------------------------------------------------------------
+cine_temporal:
+  # How to turn a CINE SAX (H,W,slice*phase) file into nnU-Net training cases:
+  #   "per_phase_3d" -> decode to per-phase 3D stacks (H,W,S) [primary, SAX=3D].
+  #   "2d_frames"    -> every axis-2 frame is an independent 2D slice [fallback].
+  sax_mode: "per_phase_3d"
+  # Which phases to emit per patient in per_phase_3d mode:
+  #   "all" | "n_uniform" (n evenly spaced) | int N. Avoids relying on ED/ES detection.
+  phases_per_case: "n_uniform"
+  n_uniform_phases: 3
+  # autocorrelation phase-period search bounds (#phases T)
+  min_phases: 8
+  max_phase_fraction: 0.5     # T <= n * this
+
+# ----------------------------------------------------------------------------
+# nnU-Net conversion options.
+# ----------------------------------------------------------------------------
+conversion:
+  file_ending: ".nii.gz"
+  channel_name: "MRI"         # single-modality CMR -> channel 0000
+
+# ----------------------------------------------------------------------------
+# Task-2 scar cascade (stage 2): crop to a MYO ROI, train a focused scar model,
+# paste back. ROI comes from GT MYO at train time, predicted MYO at inference.
+# ----------------------------------------------------------------------------
+scar_cascade:
+  dataset: "Dataset025_LGE_SCAR_ROI"
+  source_dataset: "Dataset021_LGE_SAX"
+  myo_dilation_vox: 3          # dilate MYO before taking the ROI bbox
+  roi_margin_vox: 6            # extra margin (voxels) around the MYO bbox
+  trainer: "nnUNetTrainerCMRScar"
+
+# Scar-stage (Dataset025) training loss/oversampling — tune, retrain, eval on CV.
+scar_train:
+  loss: "tversky"              # tversky (FN-weighted; lifts scar recall) | dice
+  tversky_alpha: 0.7           # weight on false negatives (misses); >beta = penalise under-segmentation
+  tversky_beta: 0.3            # weight on false positives
+  topk_k: 10                   # TopK-CE: fraction (%) of hardest pixels mined
+  weight_ce: 1.0
+  weight_dice: 1.0             # weight on the Tversky/Dice term
+  oversample_foreground_percent: 0.6   # scar-bearing patches per batch (was 0.5)
+
+# ----------------------------------------------------------------------------
+# Intensity-based scar refinement within predicted MYO (ablatable).
+# ----------------------------------------------------------------------------
+intensity_postproc:
+  method: "nsd"                # nsd (n-SD above remote myo) | fwhm
+  n_sd: 5.0                    # threshold = remote_mean + n_sd * remote_std
+  remote_erosion_vox: 1        # erode MYO when estimating remote-myo stats
+  combine: "dl"               # dl | intensity | union | intersection | dl_gated_by_intensity
+  # Scar MASS (mass_predictions.json) is decoupled from the scar segmentation:
+  # derive it from a per-slice FWHM intensity burden inside the predicted myo
+  # (physics-based -> generalises across centers; CV mass vPCC 0.32 DL -> 0.69).
+  # The segmentation masks still carry the DL/cascade scar (best DSC).
+  mass_from_intensity: true    # false -> fall back to DL-scar-label mass
+  mass_fwhm_frac: 0.6          # per-slice threshold = frac * max(MYO intensity in slice)
+
+# ----------------------------------------------------------------------------
+# Cross-vendor domain augmentation.
+# ----------------------------------------------------------------------------
+augmentation:
+  gin:
+    enabled: true
+    n_layers: 4
+    n_channels: 2
+    blend_alpha_range: [0.3, 1.0]
+    p: 0.5
+  histogram_matching:
+    enabled: true
+    p: 0.3
+    # Per-dataset reference banks (<bank_dir>/<Dataset>.npz) built by
+    # scripts/build_hist_bank.py. If a bank is missing, the transform is a no-op.
+    bank_dir: "../nnunet/hist_banks"
+
+# ----------------------------------------------------------------------------
+# Evaluation / clinical constants.
+# ----------------------------------------------------------------------------
+evaluation:
+  myocardium_density_g_per_ml: 1.05
+  scar_n_sd: 5.0                 # n-SD-above-remote-myocardium rule
+  hd_penalty_mm: 373.0           # large penalty for FP/FN structures (documented)
+  seed: 42
+  n_folds: 5

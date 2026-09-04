@@ -1,0 +1,12 @@
+Data/CMR-MULTI/
+blobs
+blobs/
+.venv/
+__pycache__/
+*.pyc
+nnunet/
+*.nii.gz
+# Baked model weights (27.5 GB, regenerate with scripts/export_weights.py) —
+# never push these to git/Forgejo; transfer separately.
+docker/weights/
+*.pth
