@@ -1,0 +1,21 @@
+# Python caches / build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Virtual environment
+.venv/
+
+# Third-party: MedNeXt (nnU-Net v1 fork) cloned here via pip install -e ./mednext
+mednext/
+
+# Pipeline outputs (regenerated; can be large)
+outputs/
+logs/
+
+# Packaged model weights (produced by scripts/06_package_submission.py; large)
+docker/models/
+!docker/models/.gitkeep
+configs/env.sh

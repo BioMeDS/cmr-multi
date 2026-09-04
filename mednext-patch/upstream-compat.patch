@@ -1,0 +1,47 @@
+diff --git a/nnunet_mednext/training/model_restore.py b/nnunet_mednext/training/model_restore.py
+index 5099cd2..83c7074 100644
+--- a/nnunet_mednext/training/model_restore.py
++++ b/nnunet_mednext/training/model_restore.py
+@@ -144,7 +144,7 @@ def load_model_and_checkpoint_files(folder, folds=None, mixed_precision=None, ch
+     trainer.initialize(False)
+     all_best_model_files = [join(i, "%s.model" % checkpoint_name) for i in folds]
+     print("using the following model files: ", all_best_model_files)
+-    all_params = [torch.load(i, map_location=torch.device('cpu')) for i in all_best_model_files]
++    all_params = [torch.load(i, map_location=torch.device('cpu'), weights_only=False) for i in all_best_model_files]
+     return trainer, all_params
+ 
+ 
+diff --git a/nnunet_mednext/training/network_training/network_trainer.py b/nnunet_mednext/training/network_training/network_trainer.py
+index e3415bc..91ab178 100644
+--- a/nnunet_mednext/training/network_training/network_trainer.py
++++ b/nnunet_mednext/training/network_training/network_trainer.py
+@@ -317,7 +317,7 @@ class NetworkTrainer(object):
+         if not self.was_initialized:
+             self.initialize(train)
+         # saved_model = torch.load(fname, map_location=torch.device('cuda', torch.cuda.current_device()))
+-        saved_model = torch.load(fname, map_location=torch.device('cpu'))
++        saved_model = torch.load(fname, map_location=torch.device('cpu'), weights_only=False)
+         self.load_checkpoint_ram(saved_model, train)
+ 
+     @abstractmethod
+diff --git a/nnunet_mednext/training/network_training/nnUNetTrainerV2.py b/nnunet_mednext/training/network_training/nnUNetTrainerV2.py
+index 3f2e3dd..10f0970 100644
+--- a/nnunet_mednext/training/network_training/nnUNetTrainerV2.py
++++ b/nnunet_mednext/training/network_training/nnUNetTrainerV2.py
+@@ -13,6 +13,7 @@
+ #    limitations under the License.
+ 
+ 
++import os
+ from collections import OrderedDict
+ from typing import Tuple
+ 
+@@ -45,7 +46,7 @@ class nnUNetTrainerV2(nnUNetTrainer):
+                  unpack_data=True, deterministic=True, fp16=False, sample_by_frequency=False):
+         super().__init__(plans_file, fold, output_folder, dataset_directory, batch_dice, stage, unpack_data,
+                          deterministic, fp16, sample_by_frequency)
+-        self.max_num_epochs = 1000
++        self.max_num_epochs = int(os.environ.get("MEDNEXT_MAX_EPOCHS", 1000))
+         self.initial_lr = 1e-2
+         self.deep_supervision_scales = None
+         self.ds_loss_weights = None

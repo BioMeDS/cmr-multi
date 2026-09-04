@@ -1,0 +1,21 @@
+# Core scientific stack
+numpy>=1.24,<2.0
+scipy>=1.10
+pandas>=2.0
+openpyxl>=3.1            # read dataset .xlsx workbooks
+PyYAML>=6.0
+
+# Medical imaging I/O
+nibabel>=5.1
+SimpleITK>=2.3
+scikit-image>=0.21
+
+# Deep learning / segmentation framework
+torch>=2.1
+# MedNeXt is a fork of nnU-Net v1 and is installed from source (it pulls in the
+# v1 framework + the mednextv1_* CLI the trainer/predictor drive):
+#   git clone https://github.com/MIC-DKFZ/MedNeXt.git mednext && pip install -e ./mednext
+
+# Plotting & progress
+matplotlib>=3.7
+tqdm>=4.65

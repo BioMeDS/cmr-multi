@@ -1,0 +1,116 @@
+# CMR-MULTI — default configuration (nnU-Net v1 + MedNeXt)
+#
+# MedNeXt ships as a fork of nnU-Net *v1* (package `nnunet_mednext`, CLI
+# `mednextv1_*`), so this pipeline follows v1 conventions:
+#   raw tasks live under  <nnunet_raw_data_base>/nnUNet_raw_data/TaskXXX_name/
+#   env vars are          nnUNet_raw_data_base, nnUNet_preprocessed, RESULTS_FOLDER
+#
+# Every path below is environment-driven: `${VAR}` requires VAR to be set and
+# `${VAR:-fallback}` supplies a default. Nothing is tied to a particular machine
+# or user account. Set CMR_ROOT (or the individual variables) and run; see
+# README for a worked example.
+#
+# Sub-problem definitions — label maps, dataset ids, 2D/3D configuration — live
+# in src/data/registry.py, which is the single source of truth. They are
+# deliberately NOT duplicated here.
+
+paths:
+  # Root of the released challenge training data (contains CINE_MULTI/, LGE_MULTI/).
+  data_root: "${CMR_DATA_ROOT:-${CMR_ROOT:-${HOME}/cmr}/data/train}"
+  # This repository checkout.
+  project_root: "${CMR_PROJECT_ROOT:-${PWD}}"
+
+  # nnU-Net v1 working directories. These grow large (tens of GB) and are
+  # written to during training, so point them at a volume with room.
+  nnunet_raw_data_base: "${CMR_RAW:-${CMR_ROOT:-${HOME}/cmr}/nnunet_v1/nnUNet_raw_data_base}"
+  nnunet_preprocessed: "${CMR_PREPROCESSED:-${CMR_ROOT:-${HOME}/cmr}/nnunet_v1/preprocessed}"
+  results_folder: "${CMR_RESULTS:-${CMR_ROOT:-${HOME}/cmr}/nnunet_v1/results}"
+
+  # Released validation set: <seq>_MULTI/<VIEW>_VAL/{image,anno}. Optional —
+  # only inference and scoring read it.
+  validation_root: "${CMR_VAL_ROOT:-${CMR_ROOT:-${HOME}/cmr}/cmr_val}"
+
+  output_dir: "${CMR_OUTPUT:-${CMR_PROJECT_ROOT:-${PWD}}/outputs}"
+  logs_dir: "${CMR_LOGS:-${CMR_PROJECT_ROOT:-${PWD}}/logs}"
+
+# Metadata workbooks: one per sequence; sheets are the views (SAX/2CH/4CH/RAS).
+metadata:
+  cine_workbook: "CINE_MULTI/dataset_train.xlsx"
+  lge_workbook: "LGE_MULTI/dataset_lge.xlsx"
+  cine_sax_slice_info: "CINE_MULTI/sax_slice_info.json"
+
+conversion:
+  # CINE volumes are stored 3D as (X, Y, slices*timepoints) — NOT literal 4D.
+  # whole_volume : convert each case as a single 3D volume (robust, exact pairing).
+  # per_timepoint: reshape using slice-info and emit one 3D volume per timepoint.
+  cine_mode: "whole_volume"
+  cine_axis_order: "time_major"     # or "slice_major"
+
+mednext:
+  # Trainer class per nnU-Net configuration. The registry assigns each
+  # sub-problem a configuration (SAX -> 3d_fullres, long-axis -> 2d); this maps
+  # that to a concrete backbone, so changing backbone is a config edit rather
+  # than a code change.
+  #
+  # Long-axis views require the 2D MedNeXt trainers added in
+  # mednext/nnunet_mednext/training/network_training/MedNeXt/nnUNetTrainerV2_MedNeXt2D.py
+  # — the upstream fork ships 3D trainers only.
+  trainers:
+    3d_fullres: "nnUNetTrainerV2_MedNeXt_L_kernel3"
+    2d: "nnUNetTrainerV2_MedNeXt2D_M_kernel3"
+
+  # Backbone-comparison arms. Selected with `--arm` on the training and
+  # inference entry points; each writes to its own results directory, so arms
+  # never overwrite one another.
+  #   mednext : MedNeXt backbone,  AdamW 1e-3  (the arm the paper reports)
+  #   nnunet  : nnU-Net backbone,  SGD   1e-2  (the submitted long-axis models)
+  #   adamw   : nnU-Net backbone,  AdamW 1e-3  (isolates optimiser from architecture)
+  # Without the third arm a MedNeXt-vs-nnU-Net result confounds architecture
+  # with optimisation; see scripts/audit_controlled.py.
+  arms:
+    # The system actually submitted to the challenge: MedNeXt on the two 3D
+    # short-axis specialists, standard nnU-Net 2D on the five long-axis ones.
+    # It is a mixed arm because the MedNeXt fork had no 2D trainer at the time.
+    # Kept so the submitted result stays reproducible.
+    submitted:
+      3d_fullres: "nnUNetTrainerV2_MedNeXt_L_kernel3"
+      2d: "nnUNetTrainerV2_200epochs"
+    mednext:
+      3d_fullres: "nnUNetTrainerV2_MedNeXt_L_kernel3"
+      2d: "nnUNetTrainerV2_MedNeXt2D_M_kernel3"
+    nnunet:
+      2d: "nnUNetTrainerV2_200epochs"
+    adamw:
+      2d: "nnUNetTrainerV2_200epochs_AdamW"
+
+  max_epochs_3d: 200
+  max_epochs_2d: 200
+  plans_identifier: "nnUNetPlansv2.1_trgSp_1x1x1"
+  planner_3d: "ExperimentPlanner3D_v21_customTargetSpacing_1x1x1"
+  planner_2d: "ExperimentPlanner2D_v21_customTargetSpacing_1x1x1"
+  checkpoint_name: "model_final_checkpoint"
+
+training:
+  n_folds: 5
+  val_split_ratio: 0.2
+  random_seed: 42
+  use_tta: true
+  tta_transforms: ["flip_lr", "flip_ud", "rot90", "rot180", "rot270"]
+
+inference:
+  use_folds: [0, 1, 2, 3, 4]
+  save_probabilities: true
+
+postprocessing:
+  min_component_size: 50
+  temporal_smoothing_window: 3
+  temporal_outlier_threshold: 2.0
+  # Intensity-based scar refinement. Disabled by default: on this dataset it
+  # removed 50-96% of true scar relative to the raw network output. Enable only
+  # with the ablation in scripts/ablate_scar_refinement.py to hand.
+  scar_refinement:
+    enabled: false
+    method: "5SD"
+    n_std: 5.0
+    fallback: "FWHM"
+    morph_closing_radius: 1

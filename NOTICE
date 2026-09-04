@@ -1,0 +1,30 @@
+CMR-MULTI — per-view specialist cardiac MRI segmentation
+Copyright 2026 The CMR-MULTI authors
+
+This product includes software developed at the Division of Medical Image
+Computing, German Cancer Research Center (DKFZ), Heidelberg, Germany.
+
+Portions of this repository are derived from MedNeXt
+(https://github.com/MIC-DKFZ/MedNeXt), itself a fork of nnU-Net
+(https://github.com/MIC-DKFZ/nnUNet), both Copyright DKFZ and licensed under
+the Apache License, Version 2.0.
+
+The following files in mednext-patch/ are modifications of, or derivative works
+based on, that Apache-2.0 licensed code, and retain the original copyright
+notices in their headers:
+
+  mednext-patch/upstream-compat.patch
+      Modifies three upstream files:
+        nnunet_mednext/training/model_restore.py
+        nnunet_mednext/training/network_training/network_trainer.py
+        nnunet_mednext/training/network_training/nnUNetTrainerV2.py
+
+  mednext-patch/new_trainers/nnUNetTrainerV2_MedNeXt2D.py
+      Derived from the upstream MedNeXt trainers; adds 2D support.
+
+  mednext-patch/new_trainers/nnUNetTrainerV2_200epochs.py
+  mednext-patch/new_trainers/nnUNetTrainerV2_200epochs_AdamW.py
+      Derived from upstream nnUNetTrainerV2.
+
+The upstream projects are not redistributed here. They are obtained separately
+by the user, as described in mednext-patch/README.md.
